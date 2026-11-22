@@ -35,6 +35,15 @@ public partial class App : System.Windows.Application
                 ContextMenuStrip = menu
             };
             _trayIcon.DoubleClick += (_, _) => _launcher.ShowLauncher();
+
+            if (!string.IsNullOrWhiteSpace(_launcher.StartupWarning))
+            {
+                _trayIcon.ShowBalloonTip(
+                    10000,
+                    "SupperBox 配置问题",
+                    _launcher.StartupWarning,
+                    ToolTipIcon.Warning);
+            }
         }
         catch (Exception exception)
         {

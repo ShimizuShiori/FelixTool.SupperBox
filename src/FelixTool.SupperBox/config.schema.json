@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "x-schema-version": 4,
+  "x-schema-version": 5,
   "title": "FelixTool.SupperBox configuration",
   "type": "object",
   "properties": {
@@ -77,14 +77,13 @@
     },
     "pages": {
       "type": "object",
-      "description": "Page names and HTTP/HTTPS addresses used by openpage.",
+      "description": "Page names and launch addresses used by openpage. Any URI scheme is allowed, e.g. https://www.baidu.com/ or microsoft-edge:https://www.bing.com/.",
       "propertyNames": {
         "pattern": "\\S"
       },
       "additionalProperties": {
         "type": "string",
-        "format": "uri",
-        "pattern": "^[Hh][Tt][Tt][Pp][Ss]?://"
+        "pattern": "^[A-Za-z][A-Za-z0-9+.-]*:"
       }
     }
   },

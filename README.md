@@ -57,6 +57,14 @@ Tab 补全。
 自动写入配置时保留可读的汉字和符号，只对 JSON 必需的引号、反斜杠和控制字符转义。
 架构允许额外根属性，兼容外部插件配置；架构或复制错误会通过现有错误机制报告。
 
+程序每次成功加载并应用配置后，都会在配置文件旁写入 `config.last-good.json`，
+保存最后一次成功启动的状态。如果 `config.json` 在启动时存在 JSON 语法错误，或内容
+无法被插件应用，程序不会直接退出：它先尝试按最后一次成功的快照启动，没有快照时
+按内置默认配置启动，并通过托盘通知和输入框下方的错误提示说明出错位置（JSON 语法
+错误会给出行列号），提示运行 `sysconfig` 修正。此时不会把回退内容写回
+`config.json`，用户的原始文件保持不变。热重载失败时同样保留上一次成功加载的配置，
+并在提示中说明原因。
+
 `quicktext <type> <arg0> <arg1> ...` 从配置文件的 `quicktexts` section 读取快捷文本，
 值支持字符串或字符串数组；数组每项代表一行，以换行符拼接，空字符串可用于分段。
 文本按序替换 `{0}`、`{1}` 等占位符。未提供对应参数的占位符会原样保留。生成结果会
@@ -64,8 +72,11 @@ Tab 补全。
 窗口在显示五分钟后会自动关闭。输入 `quicktext ` 时可用方向键选择 type，并按 Tab 补全。
 已有配置需要将根属性 `prompts` 重命名为 `quicktexts`，旧配置节不再读取。
 
-`openpage <pageName>` 使用系统默认浏览器打开配置文件 `pages` section 中对应的
-HTTP 或 HTTPS 地址。输入 `openpage ` 时可用方向键选择页面名称，并按 Tab 补全。
+`openpage <pageName>` 使用系统 ShellExecute 打开配置文件 `pages` section 中对应的地址。
+地址不再限制为 HTTP/HTTPS，任何带协议名的 URI 都可以，例如
+`microsoft-edge:https://www.bing.com/`、`mailto:` 或 `file:///C:/Temp/page.html`；
+没有协议名的地址（如 `www.baidu.com`）会被拒绝。输入 `openpage ` 时可用方向键选择
+页面名称，并按 Tab 补全。
 
 `run <target>` 从配置文件 `commands` section 读取对应目标的 `command`，
 在新 CMD 窗口中执行，执行结束后保留窗口以查看输出。命令按 CMD 语法解释，支持
@@ -149,7 +160,8 @@ section 名。实现
     ]
   },
   "pages": {
-    "baidu": "https://www.baidu.com/"
+    "baidu": "https://www.baidu.com/",
+    "edge": "microsoft-edge:https://www.bing.com/"
   }
 }
 ```

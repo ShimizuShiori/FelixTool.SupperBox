@@ -9,6 +9,7 @@ public partial class MainWindow : System.Windows.Window, IDisposable
     private readonly CommandRegistry _registry;
     private readonly SystemConfiguration _configuration;
     private readonly IReadOnlyList<string> _loadErrors;
+    private readonly string? _startupWarning;
     private GlobalHotKey? _hotKey;
     private bool _allowClose;
     private bool _executing;
@@ -48,6 +49,7 @@ public partial class MainWindow : System.Windows.Window, IDisposable
             new GuidCommand(output)
         ]).ToList();
         _configuration.Bind(commands);
+        _startupWarning = _configuration.StartupWarning;
         _registry = new CommandRegistry(commands);
         _loadErrors = loadResult.Errors;
         UpdateSuggestions();
@@ -58,6 +60,11 @@ public partial class MainWindow : System.Windows.Window, IDisposable
         _hotKey = new GlobalHotKey(this, ShowLauncher);
         Hide();
     }
+
+    /// <summary>
+    /// 启动时配置文件无法使用、已回退到快照或默认配置时的提示。
+    /// </summary>
+    public string? StartupWarning => _startupWarning;
 
     public void ShowLauncher()
     {
@@ -75,7 +82,11 @@ public partial class MainWindow : System.Windows.Window, IDisposable
         CommandInput.Focus();
         Keyboard.Focus(CommandInput);
 
-        if (_loadErrors.Count > 0)
+        if (_startupWarning is not null)
+        {
+            ShowStatus(_startupWarning, true);
+        }
+        else if (_loadErrors.Count > 0)
         {
             ShowStatus($"有 {_loadErrors.Count} 个插件加载失败：{_loadErrors[0]}", true);
         }

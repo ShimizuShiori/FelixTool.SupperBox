@@ -10,6 +10,7 @@ public sealed class SystemConfiguration : IDisposable
 {
     private const string SchemaFileName = "config.schema.json";
     private const string SchemaReference = @".\config.schema.json";
+    private const string SnapshotFileName = "config.last-good.json";
 
     private static readonly JsonSerializerOptions SerializerOptions = new()
     {
@@ -19,10 +20,12 @@ public sealed class SystemConfiguration : IDisposable
     };
 
     private readonly FileSystemWatcher _watcher;
+    private readonly string _snapshotPath;
     private readonly object _reloadLock = new();
     private CancellationTokenSource? _reloadCancellation;
     private JsonElement _root;
     private IReadOnlyList<IConfigurableCommandPlugin> _plugins = [];
+    private bool _rootLoadedFromFile;
 
     public SystemConfiguration(string? applicationDataDirectory = null)
     {
@@ -31,13 +34,14 @@ public sealed class SystemConfiguration : IDisposable
         var directory = Path.Combine(root, "FelixTool.SupperBox");
         Directory.CreateDirectory(directory);
         FilePath = Path.Combine(directory, "config.json");
+        _snapshotPath = Path.Combine(directory, SnapshotFileName);
 
         if (!File.Exists(FilePath))
         {
             File.WriteAllText(FilePath, JsonSerializer.Serialize(CreateDefault(), SerializerOptions));
         }
 
-        _root = LoadFile();
+        _root = LoadStartupRoot();
         EnsureSchemaReference();
         _watcher = new FileSystemWatcher(directory, Path.GetFileName(FilePath))
         {
@@ -51,12 +55,47 @@ public sealed class SystemConfiguration : IDisposable
 
     public string FilePath { get; }
 
+    /// <summary>
+    /// 启动时配置无法读取或应用时，说明失败原因以及实际使用的回退配置。
+    /// </summary>
+    public string? StartupWarning { get; private set; }
+
     public event EventHandler<ConfigurationReloadedEventArgs>? Reloaded;
 
     public void Bind(IEnumerable<ICommandPlugin> commands)
     {
         _plugins = commands.OfType<IConfigurableCommandPlugin>().ToList();
-        Apply(_root);
+
+        var configurationError = TryApply(_root);
+        if (configurationError is null)
+        {
+            SaveSnapshot();
+            return;
+        }
+
+        if (TryReadSnapshot(out var snapshot) && TryApply(snapshot) is null)
+        {
+            _root = snapshot;
+            StartupWarning =
+                $"配置文件内容无法应用（{Describe(configurationError)}）。"
+                + "已按上一次成功的配置快照启动，请运行 sysconfig 修正。";
+            return;
+        }
+
+        var defaults = JsonSerializer.SerializeToElement(CreateDefault(), SerializerOptions);
+        if (TryApply(defaults) is null)
+        {
+            _root = defaults;
+            StartupWarning =
+                $"配置文件内容无法应用（{Describe(configurationError)}），且没有可用的配置快照。"
+                + "已按内置默认配置启动，请运行 sysconfig 修正。";
+            return;
+        }
+
+        throw new InvalidDataException(
+            $"配置文件内容无法应用（{Describe(configurationError)}），且无法回退到可用的配置。"
+            + "请运行 sysconfig 修正配置文件。",
+            configurationError);
     }
 
     public void Dispose()
@@ -88,9 +127,16 @@ public sealed class SystemConfiguration : IDisposable
         try
         {
             await Task.Delay(250, cancellationToken);
-            var root = LoadFile();
-            Apply(root);
+            EnsureSchema();
+            var root = ReadConfigurationFile();
+            var applyError = TryApply(root);
+            if (applyError is not null)
+            {
+                throw applyError;
+            }
+
             _root = root;
+            SaveSnapshot();
             Reloaded?.Invoke(this, new(true, $"已重新加载 {_plugins.Count} 个插件的配置。"));
         }
         catch (OperationCanceledException)
@@ -98,13 +144,43 @@ public sealed class SystemConfiguration : IDisposable
         }
         catch (Exception exception)
         {
-            Reloaded?.Invoke(this, new(false, $"配置重新加载失败：{exception.GetBaseException().Message}"));
+            // Apply 可能只应用了一部分插件配置，恢复到上一次成功加载的内存状态。
+            TryApply(_root);
+            Reloaded?.Invoke(this, new(false,
+                $"配置重新加载失败（{Describe(exception)}）。仍在使用上一次成功加载的配置，请运行 sysconfig 修正。"));
         }
     }
 
-    private JsonElement LoadFile()
+    private JsonElement LoadStartupRoot()
     {
         EnsureSchema();
+
+        try
+        {
+            var root = ReadConfigurationFile();
+            _rootLoadedFromFile = true;
+            return root;
+        }
+        catch (Exception exception) when (exception is not OutOfMemoryException)
+        {
+            var failure = Describe(exception);
+            if (TryReadSnapshot(out var snapshot))
+            {
+                StartupWarning =
+                    $"配置文件读取失败（{failure}）。"
+                    + "已按上一次成功的配置快照启动，请运行 sysconfig 修正。";
+                return snapshot;
+            }
+
+            StartupWarning =
+                $"配置文件读取失败（{failure}），且没有可用的配置快照。"
+                + "已按内置默认配置启动，请运行 sysconfig 修正。";
+            return JsonSerializer.SerializeToElement(CreateDefault(), SerializerOptions);
+        }
+    }
+
+    private JsonElement ReadConfigurationFile()
+    {
         using var stream = File.Open(FilePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
         using var document = JsonDocument.Parse(stream);
         if (document.RootElement.ValueKind != JsonValueKind.Object)
@@ -113,6 +189,73 @@ public sealed class SystemConfiguration : IDisposable
         }
 
         return document.RootElement.Clone();
+    }
+
+    private Exception? TryApply(JsonElement root)
+    {
+        try
+        {
+            Apply(root);
+            return null;
+        }
+        catch (Exception exception)
+        {
+            return exception;
+        }
+    }
+
+    private bool TryReadSnapshot(out JsonElement snapshot)
+    {
+        snapshot = default;
+        try
+        {
+            if (!File.Exists(_snapshotPath))
+            {
+                return false;
+            }
+
+            using var stream = File.Open(_snapshotPath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            using var document = JsonDocument.Parse(stream);
+            if (document.RootElement.ValueKind != JsonValueKind.Object)
+            {
+                return false;
+            }
+
+            snapshot = document.RootElement.Clone();
+            return true;
+        }
+        catch (Exception exception) when (exception is IOException or JsonException or UnauthorizedAccessException)
+        {
+            snapshot = default;
+            return false;
+        }
+    }
+
+    private void SaveSnapshot()
+    {
+        try
+        {
+            var temporaryPath = _snapshotPath + ".tmp";
+            File.WriteAllText(temporaryPath, JsonSerializer.Serialize(_root, SerializerOptions));
+            File.Move(temporaryPath, _snapshotPath, overwrite: true);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            // 快照仅用于启动兜底，写入失败不应阻止程序运行。
+        }
+    }
+
+    private static string Describe(Exception exception)
+    {
+        var baseException = exception.GetBaseException();
+        if (baseException is JsonException json)
+        {
+            var line = json.LineNumber.GetValueOrDefault() + 1;
+            var column = json.BytePositionInLine.GetValueOrDefault() + 1;
+            return $"第 {line} 行第 {column} 个字符：{json.Message}";
+        }
+
+        return baseException.Message;
     }
 
     private void EnsureSchema()
@@ -156,6 +299,12 @@ public sealed class SystemConfiguration : IDisposable
 
     private void EnsureSchemaReference()
     {
+        // 回退到快照或内置默认配置时，不能把回退内容写回用户的配置文件。
+        if (!_rootLoadedFromFile)
+        {
+            return;
+        }
+
         if (_root.TryGetProperty("$schema", out var reference)
             && reference.ValueKind == JsonValueKind.String
             && reference.GetString() == SchemaReference)

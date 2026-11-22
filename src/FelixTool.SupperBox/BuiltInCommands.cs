@@ -469,7 +469,7 @@ public sealed partial class QuickTextCommand(IOutputService output) :
     private static partial Regex PlaceholderRegex();
 }
 
-public sealed class OpenPageCommand(IExternalLauncher launcher) :
+public sealed partial class OpenPageCommand(IExternalLauncher launcher) :
     IOptionalConfigurableCommandPlugin,
     ICommandValueSuggestionProvider
 {
@@ -533,10 +533,11 @@ public sealed class OpenPageCommand(IExternalLauncher launcher) :
                 throw new InvalidDataException("页面名称和地址不能为空。");
             }
 
-            if (!Uri.TryCreate(url, UriKind.Absolute, out var uri)
-                || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+            url = url.Trim();
+            if (!IsPageTarget(url))
             {
-                throw new InvalidDataException($"页面“{property.Name}”必须配置有效的 HTTP 或 HTTPS 地址。");
+                throw new InvalidDataException(
+                    $"页面“{property.Name}”必须是以协议名开头的地址，例如 https://www.baidu.com/ 或 microsoft-edge:https://www.bing.com/。");
             }
 
             if (!pages.TryAdd(property.Name, url))
@@ -547,6 +548,15 @@ public sealed class OpenPageCommand(IExternalLauncher launcher) :
 
         Volatile.Write(ref _pages, pages);
     }
+
+    /// <summary>
+    /// 接受任意 URI 协议（包括 microsoft-edge: 这类自定义协议），不再限制为 HTTP/HTTPS。
+    /// </summary>
+    public static bool IsPageTarget(string target) =>
+        !string.IsNullOrWhiteSpace(target) && SchemeRegex().IsMatch(target);
+
+    [GeneratedRegex(@"^[A-Za-z][A-Za-z0-9+.\-]*:", RegexOptions.CultureInvariant)]
+    private static partial Regex SchemeRegex();
 }
 
 public sealed class SystemConfigCommand(

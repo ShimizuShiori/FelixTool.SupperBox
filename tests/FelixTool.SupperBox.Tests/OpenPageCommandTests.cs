@@ -36,15 +36,44 @@ public sealed class OpenPageCommandTests
     }
 
     [Fact]
-    public void ApplyConfiguration_RejectsNonHttpAddress()
+    public void ApplyConfiguration_AcceptsCustomUriScheme()
     {
         var command = new OpenPageCommand(new RecordingLauncher());
-        using var document = JsonDocument.Parse("""{"local":"file:///C:/Temp/page.html"}""");
+        using var document = JsonDocument.Parse(
+            """{"edge":"microsoft-edge:https://www.bing.com/search?q=SupperBox"}""");
+
+        command.ApplyConfiguration(document.RootElement);
+        var suggestion = Assert.Single(command.GetSuggestions(0, "edge"));
+
+        Assert.Equal("microsoft-edge:https://www.bing.com/search?q=SupperBox", suggestion.Description);
+    }
+
+    [Fact]
+    public async Task ExecuteAsync_LaunchesCustomUriSchemeUnchanged()
+    {
+        var launcher = new RecordingLauncher();
+        var command = new OpenPageCommand(launcher);
+        using var document = JsonDocument.Parse(
+            """{"edge":"microsoft-edge:https://www.bing.com/"}""");
+        command.ApplyConfiguration(document.RootElement);
+        var registry = new CommandRegistry([command]);
+
+        var result = await registry.ExecuteAsync("openpage edge", CancellationToken.None);
+
+        Assert.True(result.Success);
+        Assert.Equal("microsoft-edge:https://www.bing.com/", launcher.Target);
+    }
+
+    [Fact]
+    public void ApplyConfiguration_RejectsAddressWithoutScheme()
+    {
+        var command = new OpenPageCommand(new RecordingLauncher());
+        using var document = JsonDocument.Parse("""{"local":"www.baidu.com"}""");
 
         var exception = Assert.Throws<InvalidDataException>(
             () => command.ApplyConfiguration(document.RootElement));
 
-        Assert.Contains("HTTP", exception.Message);
+        Assert.Contains("协议名", exception.Message);
     }
 
     [Fact]
