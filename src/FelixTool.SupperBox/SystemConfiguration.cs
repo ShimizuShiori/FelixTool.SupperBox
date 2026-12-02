@@ -23,7 +23,7 @@ public sealed partial class SystemConfiguration : IDisposable
     private readonly object _reloadLock = new();
     private CancellationTokenSource? _reloadCancellation;
     private JsonElement _root;
-    private readonly string? _environment;
+    private readonly string[]? _environments;
     private IReadOnlyList<IConfigurableCommandPlugin> _plugins = [];
 
     public SystemConfiguration(string? applicationDataDirectory = null)
@@ -40,7 +40,7 @@ public sealed partial class SystemConfiguration : IDisposable
         }
 
         _root = LoadFile();
-        _environment = GetEnvironmentName(_root);
+        _environments = GetEnvironmentNames(_root);
         SelectEnvironment(_root);
         EnsureSchemaReference();
         _watcher = new FileSystemWatcher(directory, Path.GetFileName(FilePath))
@@ -93,15 +93,18 @@ public sealed partial class SystemConfiguration : IDisposable
         {
             await Task.Delay(250, cancellationToken);
             var root = LoadFile();
-            var requestedEnvironment = GetEnvironmentName(root);
-            if (_environment is not null || requestedEnvironment is null)
+            var requestedEnvironments = GetEnvironmentNames(root);
+            if (_environments is not null || requestedEnvironments is null)
             {
                 Apply(root);
                 _root = root;
             }
-            var message = requestedEnvironment == _environment
+            var sameEnvironments = _environments is null
+                ? requestedEnvironments is null
+                : requestedEnvironments is not null && _environments.SequenceEqual(requestedEnvironments);
+            var message = sameEnvironments
                 ? $"已重新加载 {_plugins.Count} 个插件的配置。"
-                : _environment is null
+                : _environments is null
                     ? "配置格式已更改；当前配置保持不变，切换环境需要执行 restart 重启程序。"
                     : "use 已更改；当前环境的配置已重新加载，切换环境需要执行 restart 重启程序。";
             Reloaded?.Invoke(this, new(true, message));
@@ -210,35 +213,84 @@ public sealed partial class SystemConfiguration : IDisposable
         }
     }
 
-    private static string? GetEnvironmentName(JsonElement root)
+    private static string[]? GetEnvironmentNames(JsonElement root)
     {
         if (!root.TryGetProperty("use", out var use))
         {
             return null;
         }
 
-        if (use.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(use.GetString()))
+        if (use.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(use.GetString()))
         {
-            throw new InvalidDataException("use 必须是非空环境名称。");
+            return [use.GetString()!];
         }
 
-        return use.GetString();
+        if (use.ValueKind == JsonValueKind.Array)
+        {
+            var names = new List<string>();
+            foreach (var item in use.EnumerateArray())
+            {
+                if (item.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(item.GetString()))
+                {
+                    throw new InvalidDataException("use 数组中的每一项必须是非空环境名称。");
+                }
+
+                names.Add(item.GetString()!);
+            }
+
+            if (names.Count > 0)
+            {
+                return names.ToArray();
+            }
+        }
+
+        throw new InvalidDataException("use 必须是非空环境名称或非空环境名称数组。");
     }
 
     private JsonElement SelectEnvironment(JsonElement root)
     {
-        if (_environment is null)
+        if (_environments is null)
         {
             return root;
         }
 
-        if (!root.TryGetProperty(_environment, out var environment)
-            || environment.ValueKind != JsonValueKind.Object)
+        var merged = new JsonObject();
+        foreach (var name in _environments)
         {
-            throw new InvalidDataException($"当前环境“{_environment}”不存在或不是对象；切换环境需要重启程序。");
+            if (!root.TryGetProperty(name, out var environment)
+                || environment.ValueKind != JsonValueKind.Object)
+            {
+                throw new InvalidDataException($"当前环境“{name}”不存在或不是对象；切换环境需要重启程序。");
+            }
+
+            if (_environments.Length == 1)
+            {
+                return environment;
+            }
+
+            MergeObjects(merged, JsonNode.Parse(environment.GetRawText())!.AsObject(), isRoot: true);
         }
 
-        return environment;
+        return JsonSerializer.SerializeToElement(merged);
+    }
+
+    private static void MergeObjects(JsonObject target, JsonObject source, bool isRoot = false)
+    {
+        foreach (var property in source)
+        {
+            var key = isRoot
+                ? target.Select(item => item.Key).FirstOrDefault(name =>
+                    name.Equals(property.Key, StringComparison.OrdinalIgnoreCase)) ?? property.Key
+                : property.Key;
+            if (target[key] is JsonObject existing && property.Value is JsonObject incoming)
+            {
+                MergeObjects(existing, incoming);
+            }
+            else
+            {
+                target[key] = property.Value?.DeepClone();
+            }
+        }
     }
 
     private static Dictionary<string, string> ReadVariables(JsonElement environment)

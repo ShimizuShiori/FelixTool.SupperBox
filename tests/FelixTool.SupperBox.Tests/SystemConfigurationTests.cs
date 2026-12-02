@@ -61,6 +61,11 @@ public sealed class SystemConfigurationTests
     [Theory]
     [InlineData("""{"use":"missing","other":{}}""")]
     [InlineData("""{"use":42}""")]
+    [InlineData("""{"use":[]}""")]
+    [InlineData("""{"use":["one", 42],"one":{}}""")]
+    [InlineData("""{"use":["one", ""],"one":{}}""")]
+    [InlineData("""{"use":["one","missing"],"one":{}}""")]
+    [InlineData("""{"use":["one","two"],"one":{},"two":null}""")]
     public void InvalidSelectedEnvironment_IsReported(string json)
     {
         var applicationData = Path.Combine(Path.GetTempPath(), $"SupperBoxTests-{Guid.NewGuid():N}");
@@ -77,6 +82,106 @@ public sealed class SystemConfigurationTests
         }
     }
 
+    [Fact]
+    public void Bind_MergesLayersBeforeExpandingVariables()
+    {
+        var applicationData = Path.Combine(Path.GetTempPath(), $"SupperBoxTests-{Guid.NewGuid():N}");
+        var directory = Path.Combine(applicationData, "FelixTool.SupperBox");
+        Directory.CreateDirectory(directory);
+        File.WriteAllText(Path.Combine(directory, "config.json"), """
+                {
+                  "use": ["common", "work"],
+                  "common": {
+                    "vars": { "root": "C:\\base", "repo": "{root}\\repo" },
+                    "DEMO": {
+                      "value": "{repo}", "nested": { "keep": true, "change": "old" },
+                      "items": ["old", "keep?"], "typeSwap": { "old": true }, "nullValue": 1
+                    }
+                  },
+                  "work": {
+                    "vars": { "root": "D:\\work" },
+                    "demo": {
+                      "nested": { "change": "new" }, "items": ["new"], "typeSwap": "new", "nullValue": null
+                    }
+                  }
+                }
+                """);
+        try
+        {
+            using var configuration = new SystemConfiguration(applicationData);
+            var plugin = new CaptureCommand();
+            configuration.Bind([plugin]);
+
+            var result = plugin.Configuration;
+            Assert.Equal(@"D:\work\repo", result.GetProperty("value").GetString());
+            Assert.True(result.GetProperty("nested").GetProperty("keep").GetBoolean());
+            Assert.Equal("new", result.GetProperty("nested").GetProperty("change").GetString());
+            Assert.Equal(["new"], result.GetProperty("items").EnumerateArray().Select(item => item.GetString()));
+            Assert.Equal("new", result.GetProperty("typeSwap").GetString());
+            Assert.Equal(JsonValueKind.Null, result.GetProperty("nullValue").ValueKind);
+        }
+        finally
+        {
+            Directory.Delete(applicationData, true);
+        }
+    }
+
+    [Theory]
+    [InlineData("""["one","two"]""", "second")]
+    [InlineData("""["two","one"]""", "first")]
+    public void Bind_LaterEnvironmentOverridesEarlierEnvironment(string use, string expected)
+    {
+        var applicationData = Path.Combine(Path.GetTempPath(), $"SupperBoxTests-{Guid.NewGuid():N}");
+        var directory = Path.Combine(applicationData, "FelixTool.SupperBox");
+        Directory.CreateDirectory(directory);
+        File.WriteAllText(Path.Combine(directory, "config.json"),
+            """{"use":REPLACE,"one":{"demo":{"value":"first"}},"two":{"demo":{"value":"second"}}}""".Replace("REPLACE", use));
+        try
+        {
+            using var configuration = new SystemConfiguration(applicationData);
+            var plugin = new ConfigurableCommand();
+            configuration.Bind([plugin]);
+            Assert.Equal(expected, plugin.Value);
+        }
+        finally
+        {
+            Directory.Delete(applicationData, true);
+        }
+    }
+
+    [Fact]
+    public async Task Reload_ReorderedLayersApplyOnlyAfterRestart()
+    {
+        var applicationData = Path.Combine(Path.GetTempPath(), $"SupperBoxTests-{Guid.NewGuid():N}");
+        var directory = Path.Combine(applicationData, "FelixTool.SupperBox");
+        Directory.CreateDirectory(directory);
+        var path = Path.Combine(directory, "config.json");
+        File.WriteAllText(path, """{"use":["one","two"],"one":{"demo":{"value":"first"}},"two":{"demo":{"value":"second"}}}""");
+        try
+        {
+            using var configuration = new SystemConfiguration(applicationData);
+            var plugin = new ConfigurableCommand();
+            configuration.Bind([plugin]);
+            var reloaded = new TaskCompletionSource<ConfigurationReloadedEventArgs>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            configuration.Reloaded += (_, args) => reloaded.TrySetResult(args);
+            File.WriteAllText(path, """{"use":["two","one"],"one":{"demo":{"value":"updated"}},"two":{"demo":{"value":"second"}}}""");
+
+            var result = await reloaded.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+            Assert.True(result.Success, result.Message);
+            Assert.Contains("restart", result.Message);
+            Assert.Equal("second", plugin.Value);
+            using var restarted = new SystemConfiguration(applicationData);
+            var newPlugin = new ConfigurableCommand();
+            restarted.Bind([newPlugin]);
+            Assert.Equal("updated", newPlugin.Value);
+        }
+        finally
+        {
+            Directory.Delete(applicationData, true);
+        }
+    }
     [Theory]
     [InlineData("""{"vars":{"a":"{b}","b":"{a}"},"demo":{"value":"x"}}""")]
     [InlineData("""{"vars":{"0":"x"},"demo":{"value":"x"}}""")]
@@ -159,6 +264,53 @@ public sealed class SystemConfigurationTests
             var newPlugin = new ConfigurableCommand();
             restarted.Bind([newPlugin]);
             Assert.Equal("new", newPlugin.Value);
+        }
+        finally
+        {
+            Directory.Delete(applicationData, true);
+        }
+    }
+
+    [Fact]
+    public async Task Reload_MergesLayeredRunConfigurationAndVariables()
+    {
+        var applicationData = Path.Combine(Path.GetTempPath(), $"SupperBoxTests-{Guid.NewGuid():N}");
+        var directory = Path.Combine(applicationData, "FelixTool.SupperBox");
+        var firstRoot = Path.Combine(applicationData, "first");
+        var secondRoot = Path.Combine(applicationData, "second");
+        Directory.CreateDirectory(directory);
+        Directory.CreateDirectory(firstRoot);
+        Directory.CreateDirectory(secondRoot);
+        var path = Path.Combine(directory, "config.json");
+        string Settings(string root) => JsonSerializer.Serialize(new
+        {
+            use = new[] { "common", "work" },
+            common = new { vars = new { root = firstRoot }, commands = new { foo = new { command = "echo common", workingDir = "{root}" } } },
+            work = new { vars = new { root }, commands = new { foo = new { command = "echo work" } } }
+        });
+        File.WriteAllText(path, Settings(firstRoot));
+        try
+        {
+            using var configuration = new SystemConfiguration(applicationData);
+            var launcher = new RecordingRunLauncher();
+            var run = new RunCommand(launcher);
+            configuration.Bind([run]);
+            var arguments = new Dictionary<string, object?> { ["target"] = "foo" };
+            await run.ExecuteAsync(arguments, CancellationToken.None);
+            Assert.Equal("echo work", launcher.Command);
+            Assert.Equal(firstRoot, launcher.WorkingDirectory);
+
+            var reloaded = new TaskCompletionSource<ConfigurationReloadedEventArgs>(
+                TaskCreationOptions.RunContinuationsAsynchronously);
+            configuration.Reloaded += (_, args) => reloaded.TrySetResult(args);
+            File.WriteAllText(path, Settings(secondRoot));
+            var result = await reloaded.Task.WaitAsync(TimeSpan.FromSeconds(10));
+
+            Assert.True(result.Success, result.Message);
+            Assert.DoesNotContain("restart", result.Message);
+            await run.ExecuteAsync(arguments, CancellationToken.None);
+            Assert.Equal("echo work", launcher.Command);
+            Assert.Equal(secondRoot, launcher.WorkingDirectory);
         }
         finally
         {
@@ -362,6 +514,17 @@ public sealed class SystemConfigurationTests
     {
         public void Open(RepositoryRunner runner, string repositoryPath) =>
             throw new InvalidOperationException("Configuration must not open a repository.");
+    }
+
+    private sealed class RecordingRunLauncher : IRunCommandLauncher
+    {
+        public string? Command { get; private set; }
+        public string? WorkingDirectory { get; private set; }
+        public void Run(string command, string workingDirectory)
+        {
+            Command = command;
+            WorkingDirectory = workingDirectory;
+        }
     }
 
     private sealed class UnusedRunLauncher : IRunCommandLauncher

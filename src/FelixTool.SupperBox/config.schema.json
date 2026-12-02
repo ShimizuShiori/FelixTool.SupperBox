@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "x-schema-version": 5,
+  "x-schema-version": 6,
   "title": "FelixTool.SupperBox configuration",
   "type": "object",
   "properties": {
@@ -10,9 +10,15 @@
       "default": ".\\config.schema.json"
     },
     "use": {
-      "type": "string",
-      "pattern": "\\S",
-      "description": "Environment selected at startup. Changing use requires restarting SupperBox with the restart command."
+      "description": "Environment name or ordered list of environment names. Later environments override earlier ones. Changing use requires restarting SupperBox with the restart command.",
+      "oneOf": [
+        { "$ref": "#/$defs/environmentName" },
+        {
+          "type": "array",
+          "minItems": 1,
+          "items": { "$ref": "#/$defs/environmentName" }
+        }
+      ]
     }
   },
   "if": {
@@ -25,14 +31,49 @@
       "$schema": true,
       "use": true
     },
-    "additionalProperties": {
-      "$ref": "#/$defs/environment"
-    }
+    "additionalProperties": { "$ref": "#/$defs/environmentOverlay" }
   },
   "else": {
     "$ref": "#/$defs/environment"
   },
   "$defs": {
+    "environmentName": {
+      "type": "string",
+      "pattern": "\\S"
+    },
+    "environmentOverlay": {
+      "type": "object",
+      "description": "A configuration layer; objects are merged and later layers replace other values.",
+      "properties": {
+        "vars": { "$ref": "#/$defs/environment/properties/vars" },
+        "commands": {
+          "type": "object",
+          "propertyNames": { "pattern": "\\S" },
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "command": { "$ref": "#/$defs/environment/properties/commands/additionalProperties/properties/command" },
+              "workingDir": { "$ref": "#/$defs/environment/properties/commands/additionalProperties/properties/workingDir" }
+            }
+          }
+        },
+        "repositories": {
+          "type": "object",
+          "properties": {
+            "roots": { "$ref": "#/$defs/environment/properties/repositories/properties/roots" }
+          }
+        },
+        "websearch": {
+          "type": "object",
+          "properties": {
+            "engine": { "$ref": "#/$defs/environment/properties/websearch/properties/engine" }
+          }
+        },
+        "quicktexts": { "$ref": "#/$defs/environment/properties/quicktexts" },
+        "pages": { "$ref": "#/$defs/environment/properties/pages" }
+      },
+      "additionalProperties": true
+    },
     "environment": {
       "type": "object",
       "description": "Configuration for one environment. Strings can reference vars using {name}.",
