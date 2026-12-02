@@ -158,8 +158,9 @@ public sealed class QuickTextCommandTests
         {
             using var configuration = new SystemConfiguration(applicationData);
             using var document = JsonDocument.Parse(File.ReadAllText(configuration.FilePath));
-            Assert.True(document.RootElement.TryGetProperty("quicktexts", out _));
-            Assert.False(document.RootElement.TryGetProperty("prompts", out _));
+            var environment = document.RootElement.GetProperty("default");
+            Assert.True(environment.TryGetProperty("quicktexts", out _));
+            Assert.False(environment.TryGetProperty("prompts", out _));
             var output = new RecordingOutputService();
             var command = new QuickTextCommand(output);
             configuration.Bind([command]);

@@ -37,6 +37,7 @@ public partial class MainWindow : System.Windows.Window, IDisposable
             new OpenPageCommand(launcher),
             new RunCommand(new RunCommandLauncher()),
             new SystemConfigCommand(_configuration, launcher),
+            new RestartCommand(RestartApplication),
             new OpenWorkspaceRepositoryCommand(
                 repositories,
                 new RepositoryLauncher(),
@@ -66,6 +67,13 @@ public partial class MainWindow : System.Windows.Window, IDisposable
     /// 启动时配置文件无法使用、已回退到快照或默认配置时的提示。
     /// </summary>
     public string? StartupWarning => _startupWarning;
+
+    private void RestartApplication()
+    {
+        using var process = System.Diagnostics.Process.Start(RestartCommand.CreateStartInfo())
+            ?? throw new InvalidOperationException("无法启动重启进程。");
+        Dispatcher.BeginInvoke(() => System.Windows.Application.Current.Shutdown());
+    }
 
     public void ShowLauncher()
     {

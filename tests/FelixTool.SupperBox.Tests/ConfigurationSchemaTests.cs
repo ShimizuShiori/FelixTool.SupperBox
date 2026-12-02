@@ -62,6 +62,8 @@ public sealed class ConfigurationSchemaTests : IDisposable
     [InlineData("""{"x-schema-version":2}""")]
     [InlineData("""{"x-schema-version":3}""")]
     [InlineData("""{"x-schema-version":4}""")]
+    [InlineData("""{"x-schema-version":5}""")]
+    [InlineData("""{"x-schema-version":6}""")]
     public void ExistingSchema_ReplacesUnversionedOrOlderSchema(string schema)
     {
         File.WriteAllText(SchemaPath, schema);
@@ -142,7 +144,7 @@ public sealed class ConfigurationSchemaTests : IDisposable
         var reloaded = new TaskCompletionSource<ConfigurationReloadedEventArgs>(
             TaskCreationOptions.RunContinuationsAsynchronously);
         configuration.Reloaded += (_, args) => reloaded.TrySetResult(args);
-        File.WriteAllText(ConfigurationPath, """{"$schema":".\\config.schema.json","customPlugin":{}}""");
+        File.WriteAllText(ConfigurationPath, """{"$schema":".\\config.schema.json","use":"default","default":{"customPlugin":{}}}""");
 
         var result = await reloaded.Task.WaitAsync(TimeSpan.FromSeconds(10));
 

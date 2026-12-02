@@ -222,8 +222,9 @@ public sealed class RunCommandTests : IDisposable
         using var configuration = new SystemConfiguration(_directory);
         using var document = JsonDocument.Parse(File.ReadAllText(configuration.FilePath));
 
-        Assert.Equal(JsonValueKind.Object, document.RootElement.GetProperty("commands").ValueKind);
-        Assert.Empty(document.RootElement.GetProperty("commands").EnumerateObject());
+        Assert.Equal(JsonValueKind.Object,
+            document.RootElement.GetProperty("default").GetProperty("commands").ValueKind);
+        Assert.Empty(document.RootElement.GetProperty("default").GetProperty("commands").EnumerateObject());
     }
 
     private static void Apply(RunCommand command, string json)
