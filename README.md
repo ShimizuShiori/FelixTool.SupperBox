@@ -36,6 +36,7 @@ openrepo remote MyRepository
 opensln C:\git\MyRepository\src
 format wi branch "WI01151449 - Web Billing - [SYS] Enable Billing Authentication"
 sysconfig
+restart
 ```
 
 输入命令名时会显示匹配命令、参数类型和用途。在输入框中按 `↑` / `↓` 可选择提示，
@@ -48,6 +49,17 @@ sysconfig
 `websearch <engine> <kw1> <kw2> ...` 的关键词，并会在打开浏览器前进行 URL 编码。
 保存配置后程序会自动重新加载；输入 `websearch ` 时可用方向键选择 engine，并按
 Tab 补全。
+
+新配置使用 `use` 指定启动时使用的环境，各环境分别包含完整的插件配置。修改 `use`
+后需执行 `restart` 重启程序才会切换环境；重启前仍热重载当前环境，且需保留当前
+环境的配置。`restart` 等待旧进程退出后再启动程序。旧的根级配置仍可使用，无需迁移；
+从旧格式改为多环境格式也需要重启。DLL 插件仍只在程序启动时从 `Plugins` 目录加载。
+
+每个环境可用 `vars` 定义字符串变量，变量名区分大小写，必须以 ASCII 字母或 `_`
+开头，后续只允许 ASCII 字母、数字和 `_`。配置中的字符串值（包括数组及外部插件
+配置）可用 `{name}` 引用变量，变量值也可引用其他变量；循环引用会报错。
+未定义的引用原样保留，因此 `{0}` 等命令参数占位符不受影响。属性名称不会替换，
+变量展开只在内存中进行，不会改写配置文件。旧格式也可在根级使用 `vars`。
 
 配置文件通过 `$schema` 的 `.\config.schema.json` 相对路径引用同目录的架构文件，支持编辑器校验、字段说明和
 自动补全。架构源文件位于 `src\FelixTool.SupperBox\config.schema.json`，纳入代码托管并
@@ -128,7 +140,7 @@ Unicode 字母和数字，移除空格和其他符号。整个分支名最多 10
 含引号的内容应使用另一种引号包裹或转义。此命令仅生成文本，不创建 Git 分支，
 也不改变 `newwibranch` 的现有命名行为。
 
-配置文件的根属性名默认对应同名命令插件（不区分大小写），插件也可显式指定其他
+所选环境内的属性名默认对应同名命令插件（不区分大小写），插件也可显式指定其他
 section 名。实现
 `IConfigurableCommandPlugin` 的插件会在启动和配置热重载时收到其专属 JSON 节点，
 因此新增插件配置无需修改宿主的配置结构。
@@ -136,36 +148,42 @@ section 名。实现
 ```json
 {
   "$schema": ".\\config.schema.json",
-  "commands": {
-    "foo": {
-      "workingDir": "C:\\FelixProjects\\MyApp",
-      "command": "npm run dev"
+  "use": "default",
+  "default": {
+    "vars": {
+      "repos": "C:\\git\\GitHub\\WiseTechGlobal"
     },
-    "hello": {
-      "command": "echo Hello"
+    "commands": {
+      "foo": {
+        "workingDir": "{repos}\\MyApp",
+        "command": "npm run dev"
+      },
+      "hello": {
+        "command": "echo Hello"
+      }
+    },
+    "repositories": {
+      "roots": [
+        "{repos}",
+        "C:\\FelixProjects"
+      ]
+    },
+    "websearch": {
+      "engine": {
+        "foo": "https://www.foo.com?q={0}&type={1}&dd={2}"
+      }
+    },
+    "quicktexts": {
+      "translate": "Translate the following text into {0}: {1}",
+      "review": [
+        "Review the following code:",
+        "",
+        "{0}"
+      ]
+    },
+    "pages": {
+      "baidu": "https://www.baidu.com/"
     }
-  },
-  "repositories": {
-    "roots": [
-      "C:\\git\\GitHub\\WiseTechGlobal",
-      "C:\\FelixProjects"
-    ]
-  },
-  "websearch": {
-    "engine": {
-      "foo": "https://www.foo.com?q={0}&type={1}&dd={2}"
-    }
-  },
-  "quicktexts": {
-    "translate": "Translate the following text into {0}: {1}",
-    "review": [
-      "Review the following code:",
-      "",
-      "{0}"
-    ]
-  },
-  "pages": {
-    "baidu": "https://www.baidu.com/"
   }
 }
 ```

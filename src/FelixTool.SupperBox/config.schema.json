@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "x-schema-version": 4,
+  "x-schema-version": 5,
   "title": "FelixTool.SupperBox configuration",
   "type": "object",
   "properties": {
@@ -9,91 +9,158 @@
       "description": "Local configuration schema reference.",
       "default": ".\\config.schema.json"
     },
-    "commands": {
-      "type": "object",
-      "description": "Named commands launched by run in a CMD window that remains open after execution.",
-      "propertyNames": {
-        "pattern": "\\S"
-      },
-      "additionalProperties": {
-        "type": "object",
-        "required": ["command"],
-        "properties": {
-          "command": {
-            "type": "string",
-            "pattern": "\\S",
-            "description": "A command interpreted by CMD, including quoted arguments, pipes and command chaining."
-          },
-          "workingDir": {
-            "$ref": "#/$defs/absoluteDirectory",
-            "description": "Working directory. When omitted, defaults to the current user's profile directory."
-          }
-        }
-      }
-    },
-    "repositories": {
-      "type": "object",
-      "description": "Repository search roots shared by openrepo and newwibranch.",
-      "required": ["roots"],
-      "properties": {
-        "roots": {
-          "type": "array",
-          "description": "Searches immediate subdirectories of each root. An empty array disables repository search.",
-          "items": { "$ref": "#/$defs/absoluteDirectory" },
-          "default": ["C:\\git\\GitHub\\WiseTechGlobal"]
-        }
-      }
-    },
-    "websearch": {
-      "type": "object",
-      "required": ["engine"],
-      "properties": {
-        "engine": {
-          "$ref": "#/$defs/textMap",
-          "description": "Search engine names and HTTP/HTTPS URL templates with {0}, {1}, ... placeholders."
-        }
-      }
-    },
-    "quicktexts": {
-      "type": "object",
-      "description": "Quick text names and templates with {0}, {1}, ... placeholders. String arrays are joined with line breaks.",
-      "propertyNames": {
-        "pattern": "\\S"
-      },
-      "additionalProperties": {
-        "anyOf": [
-          {
-            "type": "string",
-            "pattern": "\\S"
-          },
-          {
-            "type": "array",
-            "minItems": 1,
-            "items": { "type": "string" },
-            "contains": { "type": "string", "pattern": "\\S" }
-          }
-        ]
-      }
-    },
-    "pages": {
-      "type": "object",
-      "description": "Page names and HTTP/HTTPS addresses used by openpage.",
-      "propertyNames": {
-        "pattern": "\\S"
-      },
-      "additionalProperties": {
-        "type": "string",
-        "format": "uri",
-        "pattern": "^[Hh][Tt][Tt][Pp][Ss]?://"
-      }
+    "use": {
+      "type": "string",
+      "pattern": "\\S",
+      "description": "Environment selected at startup. Changing use requires restarting SupperBox with the restart command."
     }
   },
-  "additionalProperties": true,
+  "if": {
+    "required": [
+      "use"
+    ]
+  },
+  "then": {
+    "properties": {
+      "$schema": true,
+      "use": true
+    },
+    "additionalProperties": {
+      "$ref": "#/$defs/environment"
+    }
+  },
+  "else": {
+    "$ref": "#/$defs/environment"
+  },
   "$defs": {
+    "environment": {
+      "type": "object",
+      "description": "Configuration for one environment. Strings can reference vars using {name}.",
+      "properties": {
+        "vars": {
+          "type": "object",
+          "description": "Case-sensitive string variables. Values can reference other variables; cycles are not allowed.",
+          "propertyNames": {
+            "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+          },
+          "additionalProperties": {
+            "type": "string"
+          }
+        },
+        "commands": {
+          "type": "object",
+          "description": "Named commands launched by run in a CMD window that remains open after execution.",
+          "propertyNames": {
+            "pattern": "\\S"
+          },
+          "additionalProperties": {
+            "type": "object",
+            "required": [
+              "command"
+            ],
+            "properties": {
+              "command": {
+                "type": "string",
+                "pattern": "\\S",
+                "description": "A command interpreted by CMD, including quoted arguments, pipes and command chaining."
+              },
+              "workingDir": {
+                "$ref": "#/$defs/absoluteDirectory",
+                "description": "Working directory. When omitted, defaults to the current user's profile directory."
+              }
+            }
+          }
+        },
+        "repositories": {
+          "type": "object",
+          "description": "Repository search roots shared by openrepo and newwibranch.",
+          "required": [
+            "roots"
+          ],
+          "properties": {
+            "roots": {
+              "type": "array",
+              "description": "Searches immediate subdirectories of each root. An empty array disables repository search.",
+              "items": {
+                "$ref": "#/$defs/absoluteDirectory"
+              },
+              "default": [
+                "C:\\git\\GitHub\\WiseTechGlobal"
+              ]
+            }
+          }
+        },
+        "websearch": {
+          "type": "object",
+          "required": [
+            "engine"
+          ],
+          "properties": {
+            "engine": {
+              "$ref": "#/$defs/textMap",
+              "description": "Search engine names and HTTP/HTTPS URL templates with {0}, {1}, ... placeholders."
+            }
+          }
+        },
+        "quicktexts": {
+          "type": "object",
+          "description": "Quick text names and templates with {0}, {1}, ... placeholders. String arrays are joined with line breaks.",
+          "propertyNames": {
+            "pattern": "\\S"
+          },
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "\\S"
+              },
+              {
+                "type": "array",
+                "minItems": 1,
+                "items": {
+                  "type": "string"
+                },
+                "contains": {
+                  "type": "string",
+                  "pattern": "\\S"
+                }
+              }
+            ]
+          }
+        },
+        "pages": {
+          "type": "object",
+          "description": "Page names and HTTP/HTTPS addresses used by openpage.",
+          "propertyNames": {
+            "pattern": "\\S"
+          },
+          "additionalProperties": {
+            "type": "string",
+            "anyOf": [
+              {
+                "format": "uri",
+                "pattern": "^[Hh][Tt][Tt][Pp][Ss]?://"
+              },
+              {
+                "pattern": "\\{[A-Za-z_][A-Za-z0-9_]*\\}"
+              }
+            ]
+          }
+        }
+      },
+      "additionalProperties": true
+    },
     "absoluteDirectory": {
       "type": "string",
       "description": "An absolute Windows directory path.",
-      "pattern": "^(?:[A-Za-z]:[\\\\/]|\\\\\\\\[^\\\\]+\\\\[^\\\\]+)"
+      "anyOf": [
+        {
+          "pattern": "^(?:[A-Za-z]:[\\\\/]|\\\\\\\\[^\\\\]+\\\\[^\\\\]+)"
+        },
+        {
+          "pattern": "\\{[A-Za-z_][A-Za-z0-9_]*\\}"
+        }
+      ]
     },
     "textMap": {
       "type": "object",

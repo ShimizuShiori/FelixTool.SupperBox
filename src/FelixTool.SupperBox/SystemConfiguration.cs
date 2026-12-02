@@ -2,11 +2,12 @@ using System.IO;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using FelixTool.SupperBox.Abstractions;
 
 namespace FelixTool.SupperBox;
 
-public sealed class SystemConfiguration : IDisposable
+public sealed partial class SystemConfiguration : IDisposable
 {
     private const string SchemaFileName = "config.schema.json";
     private const string SchemaReference = @".\config.schema.json";
@@ -22,6 +23,7 @@ public sealed class SystemConfiguration : IDisposable
     private readonly object _reloadLock = new();
     private CancellationTokenSource? _reloadCancellation;
     private JsonElement _root;
+    private readonly string? _environment;
     private IReadOnlyList<IConfigurableCommandPlugin> _plugins = [];
 
     public SystemConfiguration(string? applicationDataDirectory = null)
@@ -38,6 +40,8 @@ public sealed class SystemConfiguration : IDisposable
         }
 
         _root = LoadFile();
+        _environment = GetEnvironmentName(_root);
+        SelectEnvironment(_root);
         EnsureSchemaReference();
         _watcher = new FileSystemWatcher(directory, Path.GetFileName(FilePath))
         {
@@ -89,9 +93,18 @@ public sealed class SystemConfiguration : IDisposable
         {
             await Task.Delay(250, cancellationToken);
             var root = LoadFile();
-            Apply(root);
-            _root = root;
-            Reloaded?.Invoke(this, new(true, $"已重新加载 {_plugins.Count} 个插件的配置。"));
+            var requestedEnvironment = GetEnvironmentName(root);
+            if (_environment is not null || requestedEnvironment is null)
+            {
+                Apply(root);
+                _root = root;
+            }
+            var message = requestedEnvironment == _environment
+                ? $"已重新加载 {_plugins.Count} 个插件的配置。"
+                : _environment is null
+                    ? "配置格式已更改；当前配置保持不变，切换环境需要执行 restart 重启程序。"
+                    : "use 已更改；当前环境的配置已重新加载，切换环境需要执行 restart 重启程序。";
+            Reloaded?.Invoke(this, new(true, message));
         }
         catch (OperationCanceledException)
         {
@@ -172,9 +185,12 @@ public sealed class SystemConfiguration : IDisposable
 
     private void Apply(JsonElement root)
     {
+        var selected = SelectEnvironment(root);
+        var variables = ReadVariables(selected);
+        var resolved = ResolveVariables(selected, variables);
         foreach (var plugin in _plugins)
         {
-            var section = root.EnumerateObject()
+            var section = resolved.EnumerateObject()
                 .FirstOrDefault(property =>
                     property.Name.Equals(
                         plugin.ConfigurationSectionName,
@@ -194,8 +210,147 @@ public sealed class SystemConfiguration : IDisposable
         }
     }
 
+    private static string? GetEnvironmentName(JsonElement root)
+    {
+        if (!root.TryGetProperty("use", out var use))
+        {
+            return null;
+        }
+
+        if (use.ValueKind != JsonValueKind.String || string.IsNullOrWhiteSpace(use.GetString()))
+        {
+            throw new InvalidDataException("use 必须是非空环境名称。");
+        }
+
+        return use.GetString();
+    }
+
+    private JsonElement SelectEnvironment(JsonElement root)
+    {
+        if (_environment is null)
+        {
+            return root;
+        }
+
+        if (!root.TryGetProperty(_environment, out var environment)
+            || environment.ValueKind != JsonValueKind.Object)
+        {
+            throw new InvalidDataException($"当前环境“{_environment}”不存在或不是对象；切换环境需要重启程序。");
+        }
+
+        return environment;
+    }
+
+    private static Dictionary<string, string> ReadVariables(JsonElement environment)
+    {
+        var variables = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (!environment.TryGetProperty("vars", out var vars))
+        {
+            return variables;
+        }
+
+        if (vars.ValueKind != JsonValueKind.Object)
+        {
+            throw new InvalidDataException("vars 必须是包含字符串变量的对象。");
+        }
+
+        foreach (var variable in vars.EnumerateObject())
+        {
+            if (!VariableNameRegex().IsMatch(variable.Name)
+                || variable.Value.ValueKind != JsonValueKind.String
+                || !variables.TryAdd(variable.Name, variable.Value.GetString()!))
+            {
+                throw new InvalidDataException($"变量“{variable.Name}”名称无效、重复或值不是字符串。");
+            }
+        }
+
+        var resolved = new Dictionary<string, string>(StringComparer.Ordinal);
+        var resolving = new HashSet<string>(StringComparer.Ordinal);
+        string Resolve(string name)
+        {
+            if (resolved.TryGetValue(name, out var value))
+            {
+                return value;
+            }
+
+            if (!resolving.Add(name))
+            {
+                throw new InvalidDataException($"变量“{name}”存在循环引用。");
+            }
+
+            value = VariableReferenceRegex().Replace(variables[name], match =>
+                variables.ContainsKey(match.Groups[1].Value) ? Resolve(match.Groups[1].Value) : match.Value);
+            resolving.Remove(name);
+            resolved.Add(name, value);
+            return value;
+        }
+
+        foreach (var name in variables.Keys)
+        {
+            Resolve(name);
+        }
+
+        return resolved;
+    }
+
+    private static JsonElement ResolveVariables(JsonElement element, IReadOnlyDictionary<string, string> variables)
+    {
+        using var stream = new MemoryStream();
+        using (var writer = new Utf8JsonWriter(stream))
+        {
+            WriteResolved(writer, element, variables);
+        }
+
+        using var document = JsonDocument.Parse(stream.ToArray());
+        return document.RootElement.Clone();
+    }
+
+    private static void WriteResolved(Utf8JsonWriter writer, JsonElement element, IReadOnlyDictionary<string, string> variables)
+    {
+        switch (element.ValueKind)
+        {
+            case JsonValueKind.Object:
+                writer.WriteStartObject();
+                foreach (var property in element.EnumerateObject())
+                {
+                    writer.WritePropertyName(property.Name);
+                    WriteResolved(writer, property.Value, variables);
+                }
+                writer.WriteEndObject();
+                break;
+            case JsonValueKind.Array:
+                writer.WriteStartArray();
+                foreach (var item in element.EnumerateArray())
+                {
+                    WriteResolved(writer, item, variables);
+                }
+                writer.WriteEndArray();
+                break;
+            case JsonValueKind.String:
+                writer.WriteStringValue(VariableReferenceRegex().Replace(element.GetString()!, match =>
+                    variables.TryGetValue(match.Groups[1].Value, out var value) ? value : match.Value));
+                break;
+            default:
+                element.WriteTo(writer);
+                break;
+        }
+    }
+
+    [GeneratedRegex(@"^[A-Za-z_][A-Za-z0-9_]*$", RegexOptions.CultureInvariant)]
+    private static partial Regex VariableNameRegex();
+
+    [GeneratedRegex(@"\{([A-Za-z_][A-Za-z0-9_]*)\}", RegexOptions.CultureInvariant)]
+    private static partial Regex VariableReferenceRegex();
+
     private static object CreateDefault() => new
     {
+        use = "default",
+        @default = CreateDefaultEnvironment()
+    };
+
+    private static object CreateDefaultEnvironment() => new
+    {
+        vars = new Dictionary<string, string>(),
         commands = new Dictionary<string, object>(),
         repositories = new
         {
