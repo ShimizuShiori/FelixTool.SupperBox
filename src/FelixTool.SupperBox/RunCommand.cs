@@ -7,30 +7,40 @@ namespace FelixTool.SupperBox;
 
 public interface IRunCommandLauncher
 {
-    void Run(string command, string workingDirectory);
+    void Run(string command, string workingDirectory, IReadOnlyDictionary<string, string> environment);
 }
 
 public sealed class RunCommandLauncher : IRunCommandLauncher
 {
-    public void Run(string command, string workingDirectory)
+    public void Run(string command, string workingDirectory, IReadOnlyDictionary<string, string> environment)
     {
-        Process.Start(CreateStartInfo(command, workingDirectory));
+        Process.Start(CreateStartInfo(command, workingDirectory, environment));
     }
 
-    internal static ProcessStartInfo CreateStartInfo(string command, string workingDirectory) =>
-        new("cmd.exe")
+    internal static ProcessStartInfo CreateStartInfo(string command, string workingDirectory,
+        IReadOnlyDictionary<string, string> environment)
+    {
+        var startInfo = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "cmd.exe"))
         {
             // /s removes the outer quotes while preserving quotes inside the command.
             Arguments = $"/d /s /k \"{command}\"",
             WorkingDirectory = workingDirectory,
-            UseShellExecute = true
+            UseShellExecute = environment.Count == 0
         };
+        foreach (var (name, value) in environment)
+        {
+            startInfo.Environment[name] = value;
+        }
+
+        return startInfo;
+    }
 }
 
 public sealed class RunCommand(IRunCommandLauncher launcher) :
     IOptionalConfigurableCommandPlugin, ICommandValueSuggestionProvider
 {
-    private sealed record ConfiguredCommand(string Command, string? WorkingDirectory);
+    private sealed record ConfiguredCommand(string Command, string? WorkingDirectory,
+        IReadOnlyDictionary<string, string> Environment);
 
     private IReadOnlyDictionary<string, ConfiguredCommand> _commands =
         new Dictionary<string, ConfiguredCommand>(StringComparer.OrdinalIgnoreCase);
@@ -64,7 +74,7 @@ public sealed class RunCommand(IRunCommandLauncher launcher) :
             throw new CommandInputException($"命令目标“{target}”的工作目录不存在：{workingDirectory}");
         }
 
-        launcher.Run(settings.Command, workingDirectory);
+        launcher.Run(settings.Command, workingDirectory, settings.Environment);
         return Task.FromResult(CommandResult.Ok($"已在 CMD 窗口启动：{target}"));
     }
 
@@ -117,7 +127,28 @@ public sealed class RunCommand(IRunCommandLauncher launcher) :
                 workingDirectory = Path.GetFullPath(directory.GetString()!);
             }
 
-            if (!commands.TryAdd(property.Name, new(command.GetString()!, workingDirectory)))
+            var environment = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            if (property.Value.TryGetProperty("env", out var env))
+            {
+                if (env.ValueKind != JsonValueKind.Object)
+                {
+                    throw new InvalidDataException($"命令目标“{property.Name}”的 env 必须是环境变量键值对象。");
+                }
+
+                foreach (var variable in env.EnumerateObject())
+                {
+                    if (string.IsNullOrWhiteSpace(variable.Name) || variable.Name.IndexOfAny(['=', '\0']) >= 0
+                        || variable.Value.ValueKind != JsonValueKind.String
+                        || variable.Value.GetString() is not { } value || value.Contains('\0')
+                        || !environment.TryAdd(variable.Name, value))
+                    {
+                        throw new InvalidDataException(
+                            $"命令目标“{property.Name}”的 env 变量“{variable.Name}”名称无效、重复或值不是有效字符串。");
+                    }
+                }
+            }
+
+            if (!commands.TryAdd(property.Name, new(command.GetString()!, workingDirectory, environment)))
             {
                 throw new InvalidDataException($"命令目标名称“{property.Name}”重复。");
             }

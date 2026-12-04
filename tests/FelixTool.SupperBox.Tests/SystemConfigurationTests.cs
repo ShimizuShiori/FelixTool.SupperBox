@@ -285,7 +285,7 @@ public sealed class SystemConfigurationTests
         string Settings(string root) => JsonSerializer.Serialize(new
         {
             use = new[] { "common", "work" },
-            common = new { vars = new { root = firstRoot }, commands = new { foo = new { command = "echo common", workingDir = "{root}" } } },
+            common = new { vars = new { root = firstRoot }, commands = new { foo = new { command = "echo common", workingDir = "{root}", env = new { PROJECT_ROOT = "{root}" } } } },
             work = new { vars = new { root }, commands = new { foo = new { command = "echo work" } } }
         });
         File.WriteAllText(path, Settings(firstRoot));
@@ -299,6 +299,7 @@ public sealed class SystemConfigurationTests
             await run.ExecuteAsync(arguments, CancellationToken.None);
             Assert.Equal("echo work", launcher.Command);
             Assert.Equal(firstRoot, launcher.WorkingDirectory);
+            Assert.Equal(firstRoot, launcher.Environment["PROJECT_ROOT"]);
 
             var reloaded = new TaskCompletionSource<ConfigurationReloadedEventArgs>(
                 TaskCreationOptions.RunContinuationsAsynchronously);
@@ -311,6 +312,7 @@ public sealed class SystemConfigurationTests
             await run.ExecuteAsync(arguments, CancellationToken.None);
             Assert.Equal("echo work", launcher.Command);
             Assert.Equal(secondRoot, launcher.WorkingDirectory);
+            Assert.Equal(secondRoot, launcher.Environment["PROJECT_ROOT"]);
         }
         finally
         {
@@ -639,16 +641,18 @@ public sealed class SystemConfigurationTests
     {
         public string? Command { get; private set; }
         public string? WorkingDirectory { get; private set; }
-        public void Run(string command, string workingDirectory)
+        public IReadOnlyDictionary<string, string> Environment { get; private set; } = new Dictionary<string, string>();
+        public void Run(string command, string workingDirectory, IReadOnlyDictionary<string, string> environment)
         {
             Command = command;
             WorkingDirectory = workingDirectory;
+            Environment = environment;
         }
     }
 
     private sealed class UnusedRunLauncher : IRunCommandLauncher
     {
-        public void Run(string command, string workingDirectory) =>
+        public void Run(string command, string workingDirectory, IReadOnlyDictionary<string, string> environment) =>
             throw new InvalidOperationException("Configuration must not run a command.");
     }
 

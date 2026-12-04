@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "x-schema-version": 7,
+  "x-schema-version": 8,
   "title": "FelixTool.SupperBox configuration",
   "type": "object",
   "properties": {
@@ -53,7 +53,8 @@
             "type": "object",
             "properties": {
               "command": { "$ref": "#/$defs/environment/properties/commands/additionalProperties/properties/command" },
-              "workingDir": { "$ref": "#/$defs/environment/properties/commands/additionalProperties/properties/workingDir" }
+              "workingDir": { "$ref": "#/$defs/environment/properties/commands/additionalProperties/properties/workingDir" },
+              "env": { "$ref": "#/$defs/environment/properties/commands/additionalProperties/properties/env" }
             }
           }
         },
@@ -104,6 +105,12 @@
                 "type": "string",
                 "pattern": "\\S",
                 "description": "A command interpreted by CMD, including quoted arguments, pipes and command chaining."
+              },
+              "env": {
+                "type": "object",
+                "description": "Environment variables for the child process. Values support {name} references to vars.",
+                "propertyNames": { "pattern": "^(?=.*\\S)[^=\\u0000]+$" },
+                "additionalProperties": { "type": "string", "not": { "pattern": "\\u0000" } }
               },
               "workingDir": {
                 "$ref": "#/$defs/absoluteDirectory",
