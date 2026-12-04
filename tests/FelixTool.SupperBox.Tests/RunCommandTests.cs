@@ -71,6 +71,11 @@ public sealed class RunCommandTests : IDisposable
     [InlineData("""{"foo":{"command":"echo hello","workingDir":123}}""")]
     [InlineData("""{"foo":{"command":"echo hello","workingDir":""}}""")]
     [InlineData("""{"foo":{"command":"echo hello","workingDir":"relative"}}""")]
+    [InlineData("""{"foo":{"command":"echo","env":[]}}""")]
+    [InlineData("""{"foo":{"command":"echo","env":{"MODE":1}}}""")]
+    [InlineData("""{"foo":{"command":"echo","env":{"A=B":"bad"}}}""")]
+    [InlineData("""{"foo":{"command":"echo","env":{"A":"x\u0000y"}}}""")]
+    [InlineData("""{"foo":{"command":"echo","env":{"MODE":"dev","mode":"test"}}}""")]
     [InlineData("""{"foo":{"command":"echo one"},"FOO":{"command":"echo two"}}""")]
     public void ApplyConfiguration_RejectsInvalidEntriesAndPreservesPreviousConfiguration(string json)
     {
@@ -132,9 +137,9 @@ public sealed class RunCommandTests : IDisposable
     {
         const string command = """npm run "my task" && dotnet test "C:\some path\app.csproj" """;
 
-        var startInfo = RunCommandLauncher.CreateStartInfo(command, _directory);
+        var startInfo = RunCommandLauncher.CreateStartInfo(command, _directory, new Dictionary<string, string>());
 
-        Assert.Equal("cmd.exe", startInfo.FileName);
+        Assert.Equal(Path.Combine(Environment.SystemDirectory, "cmd.exe"), startInfo.FileName);
         Assert.Equal($"/d /s /k \"{command}\"", startInfo.Arguments);
         Assert.Equal(_directory, startInfo.WorkingDirectory);
         Assert.True(startInfo.UseShellExecute);
@@ -146,9 +151,12 @@ public sealed class RunCommandTests : IDisposable
         var scriptPath = Path.Combine(_directory, "sample script.cmd");
         File.WriteAllText(scriptPath, "@echo off\r\necho %CD%\r\necho [%~1]\r\nexit /b 0\r\n");
         var startInfo = RunCommandLauncher.CreateStartInfo(
-            $"\"{scriptPath}\" \"two words\" && echo completed | findstr completed & exit 0",
-            _directory);
-        startInfo.UseShellExecute = false;
+            $"\"{scriptPath}\" \"two words\" && echo completed | findstr completed & set SUPPERBOX_TEST_ & exit 0",
+            _directory, new Dictionary<string, string>
+            {
+                ["SUPPERBOX_TEST_MODE"] = "dev",
+                ["SUPPERBOX_TEST_LITERAL"] = "two words & %PATH%"
+            });
         startInfo.CreateNoWindow = true;
         startInfo.RedirectStandardOutput = true;
         startInfo.RedirectStandardError = true;
@@ -167,6 +175,8 @@ public sealed class RunCommandTests : IDisposable
             Assert.Contains(_directory, output);
             Assert.Contains("[two words]", output);
             Assert.Contains("completed", output);
+            Assert.Contains("SUPPERBOX_TEST_MODE=dev", output);
+            Assert.Contains("SUPPERBOX_TEST_LITERAL=two words & %PATH%", output);
             Assert.True(string.IsNullOrWhiteSpace(error), error);
         }
         finally
@@ -238,7 +248,7 @@ public sealed class RunCommandTests : IDisposable
         public string? Command { get; private set; }
         public string? WorkingDirectory { get; private set; }
 
-        public void Run(string command, string workingDirectory)
+        public void Run(string command, string workingDirectory, IReadOnlyDictionary<string, string> environment)
         {
             Command = command;
             WorkingDirectory = workingDirectory;

@@ -64,6 +64,7 @@ public sealed class ConfigurationSchemaTests : IDisposable
     [InlineData("""{"x-schema-version":4}""")]
     [InlineData("""{"x-schema-version":5}""")]
     [InlineData("""{"x-schema-version":6}""")]
+    [InlineData("""{"x-schema-version":7}""")]
     public void ExistingSchema_ReplacesUnversionedOrOlderSchema(string schema)
     {
         File.WriteAllText(SchemaPath, schema);

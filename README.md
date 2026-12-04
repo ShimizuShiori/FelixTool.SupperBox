@@ -120,6 +120,22 @@ Tab 补全。
 `npm run ...`、`dotnet test ...`、引号、管道以及 `&&` 等，不会额外拆分参数。
 可选的 `workingDir` 必须是绝对目录路径，省略时使用当前用户目录
 （如 `C:\Users\CurrentUser`）。目标或工作目录不存在时会报错。
+每个目标还可通过 `env` 传入多对字符串环境变量，例如：
+
+```json
+{
+  "vars": { "repoRoot": "D:\\work" },
+  "commands": {
+    "dev": {
+      "command": "echo %APP_MODE% & echo %PROJECT_ROOT%",
+      "env": { "APP_MODE": "development", "PROJECT_ROOT": "{repoRoot}\\foo" }
+    }
+  }
+}
+```
+
+`run dev` 启动的 CMD 及其子进程会继承原环境，并覆盖 `env` 中的同名变量；
+其他目标和 SupperBox 自身不受影响。`{repoRoot}` 在加载配置时展开，`%PROJECT_ROOT%` 由 CMD 在运行时读取。
 目标名称不区分大小写，支持 Tab 补全和配置热重载。仅配置可信命令，命令会以当前
 用户权限执行。旧配置无需添加 `commands` 节即可启动，新配置默认包含空对象。
 
